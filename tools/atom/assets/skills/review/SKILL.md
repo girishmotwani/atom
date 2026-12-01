@@ -59,7 +59,7 @@ Do not claim reviewers received context that was not actually supplied.
 
 ## Step 2 — Let the toolchain answer first
 
-No separate command: the gate runs inside `atom review`, before the models.
+No separate command: checks run inside `atom review`, before the models.
 
 For a normal review with a root Go module, Atom runs `go build`, `go vet`, `gofmt`, `go test`
 and `go test -race`, plus `staticcheck`, `errcheck` and `govulncheck` when they are
@@ -75,9 +75,10 @@ Those module-wide checks run against the working tree, not an isolated staged
 or committed tree. Without root `go.mod`, tooling is explicitly skipped: an exit-0
 report does not verify a build. Missing optional tools exclude nothing.
 
-**A failing required gate normally blocks reviewer calls.** The selected-Go
-degraded-continuation exception below must be disclosed in the proposal.
-Use explicitly approved `--strict-toolchain` when a hard stop is required.
+**Failed required checks do not block reviewer calls by default.** Preserve their
+failed/skipped evidence and warn that the full review still exits nonzero.
+Use explicitly approved `--strict-toolchain` when a hard stop before models is
+required. `atom check` and phase quality gates are not relaxed.
 
 What passed is then written into the prompt as **excluded**: the models are told not to
 re-report an ignored error, a vet diagnostic, a formatting complaint, or a data race on
@@ -125,17 +126,24 @@ errors. Missing, mismatched or changed executable identities still block review;
 compiler text alone cannot justify continuation.
 
 Before approval, name the effective launch Go pin and any explicit executable.
-Without `--strict-toolchain`, a verified selected Go older than the root module
-minimum can qualify for degraded continuation after a proven selected build
-failure. Compatible control gates must pass and the checked input fingerprint
-must remain unchanged before reviewer calls. This can apply to `review_go_version`
-without CLI Go flags; not every pin or failure qualifies. Preserve the failures,
-control evidence and warning: a degraded review exits nonzero, not clean or
-gate-passed. This existing runtime policy is not permission for an agent to retry,
-switch versions or expand the approved plan. Propose `--strict-toolchain` explicitly
-if desired; do not silently change defaults.
+Without `--strict-toolchain`, an eligible verified selected Go older than the root
+module minimum still gets diagnostic compatible-control checks after a proven
+selected build failure. This can apply to `review_go_version` without CLI Go flags.
+Failed/skipped controls or unavailable setup remain explicit evidence, not another
+model prerequisite. Source fingerprints and in-use executable identities must
+remain valid. Only passing controls produce the existing degraded label; selected
+failures stay failed. Any required Go failure means nonzero exit, not a clean or
+gate-passed review. This policy is not permission to retry, switch versions or
+expand the approved plan. Propose `--strict-toolchain` explicitly if desired.
 
 ## Step 3 — Run the models
+
+The default is two distinct models with three reviews each, plus one availability
+probe per model; explicit `--model` and `--runs` overrides still apply. Unavailable
+models remain partial participation, without automatic substitutes or retries.
+Every child probe/review suppresses CLI auto-updates by default. The existing
+`--no-auto-update` spelling remains compatible but is unnecessary; MCP controls
+are independent. This does not guarantee every probe or review will succeed.
 
 ```bash
 atom review --branch main --model MODEL_A --model MODEL_B --runs 1 --concurrency 1

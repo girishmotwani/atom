@@ -186,7 +186,7 @@ class InvocationReport:
 
 def probe_command(
     model: str, disable_mcp_servers: Sequence[str] = (),
-    *, fixed_evidence: bool = False, no_auto_update: bool = False,
+    *, fixed_evidence: bool = False, no_auto_update: bool = True,
 ) -> tuple[str, ...]:
     """Check availability with the same caller-selected isolation as reviews.
 
@@ -218,7 +218,7 @@ def review_command(
     model: str,
     prompt: str,
     disable_mcp_servers: Sequence[str] = (),
-    *, fixed_evidence: bool = False, no_auto_update: bool = False,
+    *, fixed_evidence: bool = False, no_auto_update: bool = True,
 ) -> tuple[str, ...]:
     """Build one review call, with the flags that every measurement demanded.
 
@@ -276,7 +276,7 @@ def probe_models(
     timeout_seconds: float = DEFAULT_PROBE_TIMEOUT_SECONDS,
     concurrency: int = DEFAULT_CONCURRENCY,
     disable_mcp_servers: Sequence[str] = (),
-    *, fixed_evidence: bool = False, no_auto_update: bool = False,
+    *, fixed_evidence: bool = False, no_auto_update: bool = True,
 ) -> tuple[ModelAvailability, ...]:
     """Check models with the caller's exclusions before review can spend runs.
 
@@ -313,7 +313,7 @@ def invoke_models(
     concurrency: int = DEFAULT_CONCURRENCY,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     disable_mcp_servers: Sequence[str] = (),
-    *, fixed_evidence: bool = False, no_auto_update: bool = False,
+    *, fixed_evidence: bool = False, no_auto_update: bool = True,
 ) -> InvocationReport:
     """Run every available model `runs` times and record each attempt.
 

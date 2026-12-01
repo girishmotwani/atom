@@ -118,9 +118,11 @@ def review(
     runner: ReviewRunner,
     source: DiffSource = DiffSource.WORKING,
     base: str | None = None,
+    *, strict_toolchain: bool = False,
 ):
     return run_review(
-        DiffRequest(source, base), ("fixture-model",), runner, directory, 1, 1
+        DiffRequest(source, base), ("fixture-model",), runner, directory, 1, 1,
+        strict_toolchain=strict_toolchain,
     )
 
 
@@ -199,7 +201,7 @@ def test_staged_formatting_uses_index_snapshot_not_working_file(
 
     if expected is GateStatus.FAILED:
         with pytest.raises(ToolchainGateFailed) as failure:
-            review(repository, runner, DiffSource.STAGED)
+            review(repository, runner, DiffSource.STAGED, strict_toolchain=True)
         formatting = next(gate for gate in failure.value.failures if gate.name == "fmt")
         assert "changed.go" in formatting.summary
         assert model_prompts == []
@@ -400,7 +402,7 @@ def test_invalid_utf8_is_required_formatting_failure_not_replacement_success(
     runner = ReviewRunner()
 
     with pytest.raises(ToolchainGateFailed) as raised:
-        review(repository, runner, source)
+        review(repository, runner, source, strict_toolchain=True)
 
     formatting = next(gate for gate in raised.value.failures if gate.name == "fmt")
     assert "UTF-8" in formatting.summary
@@ -493,7 +495,7 @@ def test_selected_bytes_are_preserved_and_only_line_endings_are_normalized(
         assert len(model_prompts) == 1
     else:
         with pytest.raises(ToolchainGateFailed, match="fmt"):
-            review(repository, runner, source)
+            review(repository, runner, source, strict_toolchain=True)
         assert model_prompts == []
     assert [text for command, text in runner.calls if command[0] == "gofmt"] == [
         content.decode("utf-8").replace("\r\n", "\n")
@@ -513,8 +515,9 @@ def test_selected_bytes_are_preserved_and_only_line_endings_are_normalized(
     ),
     ids=("missing", "timeout", "runner-error", "syntax-error", "empty-stdout"),
 )
+@pytest.mark.parametrize("strict", [False, True])
 def test_formatter_failures_keep_path_and_original_diagnostic(
-    repository: Path, model_prompts: list[str], monkeypatch, outcome, exit_code, stdout
+    repository: Path, model_prompts: list[str], monkeypatch, outcome, exit_code, stdout, strict
 ):
     (repository / "changed.go").write_bytes(CLEAN.encode())
     runner = ReviewRunner()
@@ -529,12 +532,18 @@ def test_formatter_failures_keep_path_and_original_diagnostic(
         return original_run(command, directory, timeout_seconds, stdin_text)
 
     monkeypatch.setattr(runner, "run", failing_format)
-    with pytest.raises(ToolchainGateFailed) as raised:
-        review(repository, runner)
-    formatting = next(gate for gate in raised.value.failures if gate.name == "fmt")
+    if strict:
+        with pytest.raises(ToolchainGateFailed) as raised:
+            review(repository, runner, strict_toolchain=True)
+        failures = raised.value.failures
+        assert model_prompts == []
+    else:
+        result = review(repository, runner)
+        failures = result.toolchain.blocking_failures
+        assert len(model_prompts) == 1
+    formatting = next(gate for gate in failures if gate.name == "fmt")
     assert "changed.go" in formatting.summary
     assert "formatter diagnostic" in formatting.details
-    assert model_prompts == []
 
 
 def test_working_file_movement_after_diff_capture_blocks_models(
@@ -638,8 +647,9 @@ def test_non_go_type_change_does_not_break_changed_go_snapshot_pairing(
         ("go", "test", "./..."), ("go", "test", "-race", "./..."),
     ),
 )
+@pytest.mark.parametrize("strict", [False, True])
 def test_non_format_required_gate_commands_and_failures_remain_unchanged(
-    repository: Path, model_prompts: list[str], monkeypatch, failing_command
+    repository: Path, model_prompts: list[str], monkeypatch, failing_command, strict
 ):
     (repository / "changed.go").write_bytes(CLEAN.encode())
     runner = ReviewRunner()
@@ -652,9 +662,16 @@ def test_non_format_required_gate_commands_and_failures_remain_unchanged(
         return result
 
     monkeypatch.setattr(runner, "run", fail_required)
-    with pytest.raises(ToolchainGateFailed) as raised:
-        review(repository, runner)
-    assert any("required check failed" in gate.details for gate in raised.value.failures)
+    if strict:
+        with pytest.raises(ToolchainGateFailed) as raised:
+            review(repository, runner, strict_toolchain=True)
+        failures = raised.value.failures
+        assert model_prompts == []
+    else:
+        result = review(repository, runner)
+        failures = result.toolchain.blocking_failures
+        assert len(model_prompts) == 1
+    assert any("required check failed" in gate.details for gate in failures)
     assert [command for command, _ in runner.calls if command[0] == "go"] == [
         ("go", "build", "./..."), ("go", "vet", "./..."),
         ("go", "test", "./..."), ("go", "test", "-race", "./..."),
@@ -662,7 +679,6 @@ def test_non_format_required_gate_commands_and_failures_remain_unchanged(
     assert [command for command, _ in runner.calls if command[0] in (
         "staticcheck", "errcheck", "govulncheck",
     )] == [("staticcheck", "./..."), ("errcheck", "./..."), ("govulncheck", "./...")]
-    assert model_prompts == []
 
 
 @pytest.mark.parametrize("source", (DiffSource.WORKING, DiffSource.STAGED, DiffSource.BRANCH))
@@ -677,7 +693,10 @@ def test_whole_changed_file_defect_blocks_even_when_other_snapshot_is_clean(
             git(repository, "commit", "--quiet", "-m", "bad selected source")
         (repository / "changed.go").write_bytes(CLEAN.encode())
     with pytest.raises(ToolchainGateFailed, match="fmt"):
-        review(repository, ReviewRunner(), source, base if source is DiffSource.BRANCH else None)
+        review(
+            repository, ReviewRunner(), source,
+            base if source is DiffSource.BRANCH else None, strict_toolchain=True,
+        )
     assert model_prompts == []
 
 

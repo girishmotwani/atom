@@ -36,7 +36,7 @@ def _prompt_capturing_invoker(captured: list[str]):
         runs,
         concurrency,
         disable_mcp_servers=(),
-        *, fixed_evidence=False, no_auto_update=False,
+        *, fixed_evidence=False, no_auto_update=True,
     ):
         captured.append(prompt)
         return InvocationReport(

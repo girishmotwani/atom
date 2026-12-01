@@ -10,11 +10,11 @@ import pytest
 from atom.diff import CapturedDiff, DiffRequest, DiffSource
 from atom.extract import ExtractionReport
 from atom.gates import GateResult, GateStatus
-from atom.invoke import InvocationReport, ModelAvailability
+from atom.invoke import InvocationReport, ModelAvailability, probe_command, review_command
 from atom.review import REVIEW_PROMPT, ToolchainGateFailed, run_review
 from atom.runner import CommandOutcome
 from atom.report import render_review_json, render_review_markdown
-from tests.conftest import FakeRunner, command_result
+from tests.conftest import FakeRunner, cli_review_response, command_result
 from tests.test_go_selection import distribution, distribution_runner
 from atom.go_selection import GoToolchainRequest, GoToolchainSelectionError
 from atom._review_format import ChangedFilesFormatGate, FormattingFile
@@ -45,8 +45,16 @@ def test_empty_toolchain_placeholder_preserves_original_prompt_bytes():
 
 
 @pytest.mark.parametrize("fixed_evidence", [False, True])
-def test_run_review_blocks_before_models_when_required_gate_fails(tmp_path, fixed_evidence):
-    """A tree that fails required gates is not ready to spend model calls."""
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("outcome,exit_code", [
+    (CommandOutcome.COMPLETED, 1),
+    (CommandOutcome.TIMED_OUT, None),
+    (CommandOutcome.TOOL_MISSING, None),
+    (CommandOutcome.RUNNER_ERROR, None),
+])
+def test_run_review_go_gate_failure_uses_strict_policy(
+    tmp_path, fixed_evidence, strict, outcome, exit_code,
+):
     (tmp_path / "go.mod").write_text("module example.com/toolchain\n", encoding="utf-8")
     build = ("go", "build", "./...")
     git_root = ("git", "rev-parse", "--show-toplevel")
@@ -58,7 +66,9 @@ def test_run_review_blocks_before_models_when_required_gate_fails(tmp_path, fixe
     runner = FakeRunner({
         git_root: command_result(git_root, tmp_path, stdout=str(tmp_path) + "\n"),
         git_diff: command_result(git_diff, tmp_path),
-        build: command_result(build, tmp_path, exit_code=1, stderr="compile failed"),
+        build: command_result(
+            build, tmp_path, outcome=outcome, exit_code=exit_code, stderr="compile failed",
+        ),
         ("go", "vet", "./..."): command_result(("go", "vet", "./..."), tmp_path),
         ("go", "test", "./..."): command_result(("go", "test", "./..."), tmp_path, stdout="ok example 0.1s\n"),
         ("go", "test", "-race", "./..."): command_result(("go", "test", "-race", "./..."), tmp_path, stdout="ok example 0.1s\n"),
@@ -67,19 +77,43 @@ def test_run_review_blocks_before_models_when_required_gate_fails(tmp_path, fixe
         ("govulncheck", "./..."): command_result(("govulncheck", "./..."), tmp_path),
     })
 
-    with pytest.raises(ToolchainGateFailed) as raised:
-        run_review(
+    probe = probe_command("fixture-model", fixed_evidence=fixed_evidence)
+    model_review = review_command("fixture-model", "", fixed_evidence=fixed_evidence)
+    runner.scripted_results[probe] = command_result(probe, tmp_path)
+    runner.scripted_results[model_review] = command_result(
+        model_review, tmp_path, stdout=cli_review_response("[]"),
+    )
+
+    def review():
+        return run_review(
             request=DiffRequest(DiffSource.WORKING, None),
-            models=("gpt-5.4",),
+            models=("fixture-model",),
             runner=runner,
             working_directory=tmp_path,
             runs=1,
             concurrency=1,
             fixed_evidence=fixed_evidence,
+            strict_toolchain=strict,
         )
 
-    assert raised.value.failures[0].name == "build"
-    assert all(command[0][0] != "copilot" for command in runner.calls)
+    if strict:
+        with pytest.raises(ToolchainGateFailed) as raised:
+            review()
+        failures = raised.value.failures
+        assert all(command[0][0] != "copilot" for command in runner.calls)
+    else:
+        result = review()
+        failures = result.toolchain.blocking_failures
+        assert not result.is_partial
+        assert [command for command, _, _ in runner.calls if command[0] == "copilot"] == [
+            probe, model_review,
+        ]
+        assert failures[0].summary in runner.stdin_texts[-1]
+    assert len(failures) == 1
+    assert failures[0].name == "build"
+    assert failures[0].command_outcome is outcome
+    assert failures[0].command_exit_code == exit_code
+    assert "compile failed" in failures[0].details
 
 
 def test_run_review_continues_with_no_exclusions_when_directory_is_not_go_module(
@@ -102,7 +136,7 @@ def test_run_review_continues_with_no_exclusions_when_directory_is_not_go_module
         runs,
         concurrency,
         disable_mcp_servers=(),
-        *, fixed_evidence=False, no_auto_update=False,
+        *, fixed_evidence=False, no_auto_update=True,
     ):
         captured_prompts.append(prompt)
         return InvocationReport(
@@ -267,6 +301,7 @@ def test_pinned_gate_failure_retains_selection_and_blocks_models(
         run_review(
             request, ("fixture",), runner, tmp_path, 1, 1,
             go_toolchain_request=GoToolchainRequest("1.26.9", "cli", executable=binary),
+            strict_toolchain=True,
         )
     assert getattr(raised.value, "selection", None) is not None, "failed gate lost its version context"
     assert raised.value.selection.observed_version == "1.26.9"

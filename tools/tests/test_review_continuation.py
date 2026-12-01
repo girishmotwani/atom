@@ -319,14 +319,24 @@ def test_review_runs_candidate_gates_in_order_and_strict_mode_stays_all_gates(
         build, tmp_path, exit_code=1, stderr="selected build failed",
     )
 
-    with pytest.raises((ToolchainGateFailed, GoToolchainSelectionError)):
-        run_review(
+    def review():
+        return run_review(
             request, ("fixture",), runner, tmp_path, 1, 1,
             go_toolchain_request=GoToolchainRequest(
                 "1.26.9", "cli", executable=binary,
             ),
             strict_toolchain=strict,
         )
+
+    if strict:
+        with pytest.raises(ToolchainGateFailed):
+            review()
+        assert model_calls == []
+    else:
+        outcome = review()
+        assert outcome.toolchain.control_gate_results[0].status is GateStatus.FAILED
+        assert "fixture control unavailable" in outcome.toolchain.control_gate_results[0].details
+        assert model_calls
 
     formatter = binary.with_name("gofmt.exe" if binary.name.endswith(".exe") else "gofmt")
     selected_gates = []
@@ -340,11 +350,11 @@ def test_review_runs_candidate_gates_in_order_and_strict_mode_stays_all_gates(
             selected_gates.append(command[1:])
     assert selected_gates == expected_gate_calls
     assert len(control_calls) == (0 if strict else 1)
-    assert model_calls == []
 
 
+@pytest.mark.parametrize("change_source", [False, True])
 def test_selected_build_timeout_does_not_resolve_or_run_control(
-    tmp_path: Path, monkeypatch,
+    tmp_path: Path, monkeypatch, change_source: bool,
 ):
     selected_binary, runner, request, model_calls = pinned_review_fixture(tmp_path, monkeypatch)
     control_binary = distribution(tmp_path / "control", "1.27.3")
@@ -354,12 +364,19 @@ def test_selected_build_timeout_does_not_resolve_or_run_control(
         "module example.com/fixture\ngo 1.27.0\n", encoding="utf-8",
     )
     selected_build = (str(selected_binary), "build", "./...")
-    runner.scripted_results[selected_build] = command_result(
+    timeout_result = command_result(
         selected_build, tmp_path, outcome=CommandOutcome.TIMED_OUT, stderr="timed out",
     )
 
-    with pytest.raises(ToolchainGateFailed):
-        run_review(
+    def selected_timeout(_stdin):
+        if change_source:
+            (tmp_path / "main.go").write_text("package changed\n", encoding="utf-8")
+        return timeout_result
+
+    runner.scripted_results[selected_build] = selected_timeout
+
+    def review():
+        return run_review(
             request, ("fixture",), runner, tmp_path, 1, 1,
             go_toolchain_request=GoToolchainRequest(
                 "1.26.9", "cli", executable=selected_binary,
@@ -367,8 +384,19 @@ def test_selected_build_timeout_does_not_resolve_or_run_control(
             control_go_version="1.27.3",
         )
 
+    if change_source:
+        with pytest.raises(review_module.SourceFingerprintError, match="inputs changed"):
+            review()
+        assert model_calls == []
+        return
+
+    outcome = review()
+
     assert all(command[0] != str(control_binary) for command, _, _ in runner.calls)
-    assert model_calls == []
+    assert model_calls
+    assert outcome.toolchain.degraded is False
+    assert outcome.toolchain.control_gate_results == ()
+    assert outcome.toolchain.blocking_failures[0].command_outcome is CommandOutcome.TIMED_OUT
 
 
 def test_default_control_resolves_and_verifies_direct_path_distribution(tmp_path: Path):
@@ -829,7 +857,7 @@ def test_eligible_control_success_preserves_selected_and_control_evidence(
     (CommandOutcome.TOOL_MISSING, None),
     (CommandOutcome.RUNNER_ERROR, None),
 ])
-def test_control_gate_failure_blocks_models(
+def test_control_gate_failure_keeps_diagnostics_and_continues_models(
     tmp_path: Path, monkeypatch, outcome: CommandOutcome, exit_code: int | None,
 ):
     selected_binary, control_binary, runner, request, model_calls = (
@@ -841,19 +869,33 @@ def test_control_gate_failure_blocks_models(
         stderr="control failed",
     )
 
-    with pytest.raises(ToolchainGateFailed) as raised:
-        run_review(
+    try:
+        review_result = run_review(
             request, ("fixture",), runner, tmp_path, 1, 1,
             go_toolchain_request=GoToolchainRequest(
                 "1.26.9", "cli", executable=selected_binary,
             ),
         )
+    except ToolchainGateFailed as error:
+        pytest.fail(f"diagnostic control failure blocked model review: {error}")
 
-    assert any(failure.name == "control build" for failure in raised.value.failures)
-    assert model_calls == []
+    assert model_calls
+    assert review_result.toolchain.degraded is False
+    control_build = review_result.toolchain.control_gate_results[1]
+    assert control_build.status is GateStatus.FAILED
+    assert control_build.command_outcome is outcome
+    assert control_build.command_exit_code == exit_code
+    assert "control failed" in model_calls[0]["prompt"]
+    assert "Compatible control checks passed" not in model_calls[0]["prompt"]
+    markdown = render_review_markdown(review_result)
+    assert "Control toolchain evidence" in markdown
+    assert "control failed" in markdown
+    assert "DEGRADED REVIEW" not in markdown
+    payload = json.loads(render_review_json(review_result))
+    assert payload["toolchain"]["control_gates"][1]["status"] == "failed"
 
 
-def test_skipped_control_gate_blocks_models(
+def test_skipped_control_gate_keeps_diagnostics_and_continues_models(
     tmp_path: Path, monkeypatch,
 ):
     selected_binary, control_binary, runner, request, model_calls = (
@@ -876,15 +918,106 @@ def test_skipped_control_gate_blocks_models(
         ),
     )
 
-    with pytest.raises(ToolchainGateFailed) as raised:
-        run_review(
+    try:
+        outcome = run_review(
+            request, ("fixture",), runner, tmp_path, 1, 1,
+            go_toolchain_request=GoToolchainRequest(
+                "1.26.9", "cli", executable=selected_binary,
+            ),
+        )
+    except ToolchainGateFailed as error:
+        pytest.fail(f"diagnostic skipped control blocked model review: {error}")
+
+    assert model_calls
+    assert outcome.toolchain.degraded is False
+    assert outcome.toolchain.control_gate_results[0] == skipped_format
+    assert "SKIPPED - format skipped" in model_calls[0]["prompt"]
+    assert "Compatible control checks passed" not in model_calls[0]["prompt"]
+    assert "SKIPPED - format skipped" in render_review_markdown(outcome)
+    payload = json.loads(render_review_json(outcome))
+    assert payload["toolchain"]["control_gates"][0]["status"] == "skipped"
+
+
+@pytest.mark.parametrize("selection_error", [False, True], ids=["path", "selection"])
+@pytest.mark.parametrize("change_source", [False, True], ids=["stable", "changed"])
+def test_unavailable_control_is_diagnostic_and_preserves_snapshot_checks(
+    tmp_path: Path, monkeypatch, selection_error: bool, change_source: bool,
+):
+    selected_binary, _, runner, request, model_calls = (
+        eligible_control_review_fixture(tmp_path, monkeypatch)
+    )
+    if selection_error:
+        failure = GoToolchainSelectionError(
+            GoToolchainRequest("1.27.3", "cli"), "not_installed",
+            "fixture control unavailable",
+        )
+    else:
+        failure = review_module.ControlToolchainError("fixture control unavailable")
+
+    def fail_control_setup(*arguments, **keywords):
+        if change_source:
+            (tmp_path / "main.go").write_text("package changed\n", encoding="utf-8")
+        raise failure
+
+    monkeypatch.setattr(review_module, "_resolve_control_toolchain", fail_control_setup)
+
+    def review():
+        return run_review(
             request, ("fixture",), runner, tmp_path, 1, 1,
             go_toolchain_request=GoToolchainRequest(
                 "1.26.9", "cli", executable=selected_binary,
             ),
         )
 
-    assert any(failure.name == "control fmt" for failure in raised.value.failures)
+    try:
+        if change_source:
+            with pytest.raises(review_module.SourceFingerprintError, match="inputs changed"):
+                review()
+            assert model_calls == []
+            return
+        outcome = review()
+    except (review_module.ControlToolchainError, GoToolchainSelectionError) as error:
+        pytest.fail(f"diagnostic control setup failure aborted review: {error}")
+
+    assert model_calls
+    assert outcome.toolchain.degraded is False
+    assert outcome.toolchain.control_selection is None
+    assert outcome.toolchain.source_fingerprint
+    setup, = outcome.toolchain.control_gate_results
+    assert setup.name == "control setup"
+    assert setup.status is GateStatus.FAILED
+    assert str(failure) in setup.details
+    assert "fixture control unavailable" in model_calls[0]["prompt"]
+    assert "Compatible control checks passed" not in model_calls[0]["prompt"]
+    assert "fixture control unavailable" in render_review_markdown(outcome)
+    assert json.loads(render_review_json(outcome))["toolchain"]["control_gates"]
+
+
+@pytest.mark.parametrize("tool", ["go", "gofmt"])
+def test_control_identity_change_during_checks_blocks_models(
+    tmp_path: Path, monkeypatch, tool: str,
+):
+    selected_binary, control_binary, runner, request, model_calls = (
+        eligible_control_review_fixture(tmp_path, monkeypatch)
+    )
+    target = control_binary if tool == "go" else control_binary.with_name(
+        "gofmt.exe" if control_binary.name.endswith(".exe") else "gofmt",
+    )
+    control_test = (str(control_binary), "test", "./...")
+    result = runner.scripted_results[control_test]
+
+    def change_identity(_stdin):
+        target.write_bytes(b"replaced during control checks")
+        return result
+
+    runner.scripted_results[control_test] = change_identity
+    with pytest.raises(GoToolchainSelectionError, match="verification_failed"):
+        run_review(
+            request, ("fixture",), runner, tmp_path, 1, 1,
+            go_toolchain_request=GoToolchainRequest(
+                "1.26.9", "cli", executable=selected_binary,
+            ),
+        )
     assert model_calls == []
 
 

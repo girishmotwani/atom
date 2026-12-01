@@ -30,6 +30,7 @@ from atom.go_selection import (
 from atom.review import DEFAULT_REVIEW_MODELS
 from atom.review import SourceFingerprintError, ToolchainGateFailed
 from atom.runner import CommandOutcome, CommandResult
+from atom.toolchain import ToolchainEvidence
 from tests.conftest import cli_review_events, cli_review_response
 from tests.test_go_selection import write_policy
 
@@ -114,6 +115,56 @@ def review(*args: str) -> int:
     return main(["review", *args])
 
 
+def test_review_defaults_disable_updates_for_two_models_three_runs(
+    scripted, monkeypatch, tmp_path,
+):
+    monkeypatch.chdir(tmp_path)
+
+    assert review("--working") == EXIT_PASSED
+
+    calls = [command for command in scripted.commands if command[0] == "copilot"]
+    reviews = [command for command in calls if "--output-format" in command]
+    models = [command[command.index("--model") + 1] for command in reviews]
+    assert len(set(models)) == 2
+    assert all(models.count(model) == 3 for model in set(models))
+    assert len(calls) == 8
+    assert all(command.count("--no-auto-update") == 1 for command in calls)
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_failed_go_checks_still_run_default_reviews_and_report_failure(
+    scripted, monkeypatch, tmp_path, capsys, as_json,
+):
+    monkeypatch.chdir(tmp_path)
+    scripted.reply = "[]"
+    failure = GateResult(
+        "build", GateStatus.FAILED, "synthetic Go build failed", "compile failed",
+        True, 0.1, CommandOutcome.COMPLETED, 1,
+    )
+    evidence = ToolchainEvidence((failure,), was_run=True, skip_reason="")
+    monkeypatch.setattr("atom.review._collect_toolchain_evidence", lambda *a, **k: evidence)
+
+    assert review("--working", *(["--json"] if as_json else [])) == EXIT_CHECK_FAILED
+
+    calls = [command for command in scripted.commands if "--output-format" in command]
+    assert len(calls) == 6
+    models = [command[command.index("--model") + 1] for command in calls]
+    assert len(set(models)) == 2
+    assert all(models.count(model) == 3 for model in set(models))
+    captured = capsys.readouterr()
+    assert "synthetic Go build failed" in captured.out
+    assert "required Go checks failed" in captured.err
+    assert "model review continued" in captured.err
+    if as_json:
+        payload = json.loads(captured.out)
+        assert not payload["is_partial"]
+        assert not payload["has_no_usable_response"]
+        assert all(model["runs_answered"] == 3 for model in payload["models"])
+    for command, prompt in zip(scripted.commands, scripted.stdin_texts):
+        if "--output-format" in command:
+            assert "no tool reported a passing proof" in prompt
+
+
 @pytest.mark.parametrize("source,enabled,fixed", [
     (("--working",), True, False),
     (("--staged",), True, True),
@@ -142,7 +193,7 @@ def test_no_auto_update_reaches_probes_and_reviews(scripted, source, enabled, fi
     ]
     assert len(calls) == 6
     for command, text in calls:
-        assert command.count("--no-auto-update") == int(enabled)
+        assert command.count("--no-auto-update") == 1
         assert ("--excluded-tools" in command) is fixed
         excluded = [
             command[index + 1]
@@ -165,6 +216,7 @@ def test_review_help_documents_no_auto_update_scope(capsys):
     assert "--no-auto-update" in output
     assert "probes and review calls" in output
     assert "bundled version" in output
+    assert "already the default" in output
 
 
 def test_review_help_documents_strict_toolchain_option(capsys):
@@ -305,7 +357,7 @@ def test_control_go_version_reaches_review_pipeline(
     def recording(**kwargs):
         captured.update(kwargs)
         return SimpleNamespace(
-            toolchain=SimpleNamespace(degraded=False),
+            toolchain=ToolchainEvidence((), was_run=False, skip_reason="fixture"),
             has_no_usable_response=False,
             is_partial=False,
         )

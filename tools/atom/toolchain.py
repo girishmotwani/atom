@@ -47,7 +47,7 @@ class ToolchainEvidence:
 
     @property
     def blocking_failures(self) -> tuple[GateResult, ...]:
-        """Return required gate failures that make model review premature."""
+        """Return required check failures that keep the final exit nonzero."""
 
         return tuple(
             result
@@ -109,6 +109,18 @@ class ToolchainEvidence:
                 "Race detection and advisory analyzers were not established by control; "
                 "keep those categories in review scope.",
             ])
+        elif self.control_gate_results:
+            lines.extend(["", "Diagnostic control evidence (not all checks passed):"])
+            for result in self.control_gate_results:
+                lines.append(
+                    f"  {_command_for_gate(result.name)}: {_verdict_for_prompt(result)}",
+                )
+                if result.details:
+                    lines.append(result.details)
+            lines.append(
+                "Control checks did not establish a compatible build; "
+                "no additional categories are excluded.",
+            )
         return prefix + "\n".join(lines)
 
     def _command_verdict_lines(self) -> list[str]:

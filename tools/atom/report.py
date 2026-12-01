@@ -938,7 +938,7 @@ def _review_toolchain_lines(outcome: "ReviewOutcome") -> list[str]:
             verdict += f" - {summary}"
         lines.append(f"| `{command}` | {verdict} |")
     lines.append("")
-    if evidence.degraded:
+    if evidence.control_gate_results:
         lines.extend([
             "### Control toolchain evidence",
             "",
@@ -950,9 +950,13 @@ def _review_toolchain_lines(outcome: "ReviewOutcome") -> list[str]:
             "| --- | --- |",
         ])
         for result in evidence.control_gate_results:
+            verdict = _toolchain_verdict(result)
+            if result.status is not GateStatus.PASSED and result.details:
+                details = result.details.replace("|", "\\|").replace("\n", "<br>")
+                verdict += f" - {details}"
             lines.append(
                 f"| `{_toolchain_command_for_gate(result.name)}` | "
-                f"{_toolchain_verdict(result)} |"
+                f"{verdict} |"
             )
         lines.extend([
             "",
