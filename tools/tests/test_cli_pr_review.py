@@ -158,7 +158,7 @@ def test_pr_no_auto_update_reaches_probes_and_reviews(prepared_cli, enabled):
     calls = [command for command in models.commands if command[0] == "copilot"]
     assert len(calls) == 2
     for command in calls:
-        assert command.count("--no-auto-update") == int(enabled)
+        assert command.count("--no-auto-update") == 1
         assert command[command.index("--disable-mcp-server") + 1] == "custom-mcp"
     assert not checkout_runner.checkout.parent.exists()
 
@@ -217,10 +217,12 @@ def test_pr_transport_failure_is_partial_and_still_cleans_checkout(prepared_cli,
 
 
 @pytest.mark.parametrize("fixed_evidence", [False, True])
-def test_pr_required_checks_still_block(
-    prepared_cli, monkeypatch, capsys, fixed_evidence,
+@pytest.mark.parametrize("strict", [False, True])
+def test_pr_failed_checks_follow_strict_policy_and_cleanup(
+    prepared_cli, monkeypatch, capsys, fixed_evidence, strict,
 ):
     checkout_runner, models = prepared_cli
+    models.reply = "[]"
     original_run = models.run
 
     def run(command, working_directory, timeout_seconds=300.0, stdin_text=None):
@@ -241,11 +243,24 @@ def test_pr_required_checks_still_block(
 
     monkeypatch.setattr(models, "run", run)
     options = ["--fixed-evidence"] if fixed_evidence else []
+    if strict:
+        options.append("--strict-toolchain")
     assert invoke("--pr", PR_URL, *options) == EXIT_CHECK_FAILED
     output = capsys.readouterr()
-    assert "compiler failure evidence" in output.err
-    assert output.out == ""
-    assert not any(command[0] == "copilot" for command in models.commands)
+    calls = [command for command in models.commands if command[0] == "copilot"]
+    if strict:
+        assert "compiler failure evidence" in output.err
+        assert output.out == ""
+        assert calls == []
+    else:
+        assert "required Go checks failed; model review continued" in output.err
+        assert "FAILED" in output.out
+        assert len(calls) == 8
+        reviews = [command for command in calls if "--output-format" in command]
+        reviewers = [command[command.index("--model") + 1] for command in reviews]
+        assert len(set(reviewers)) == 2
+        assert all(reviewers.count(model) == 3 for model in set(reviewers))
+        assert all(command.count("--no-auto-update") == 1 for command in calls)
     assert not checkout_runner.checkout.parent.exists()
 
 

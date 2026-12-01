@@ -285,23 +285,29 @@ become a successful review.
 **Current boundary:** normal reviews include the shared Go rules and selected
 launch-module guidance described below. Automatic surrounding-code collection is
 not supplied; Go checks still cover only the selected module.
-Required checks still block review unless you explicitly use `--skip-toolchain`.
+Required Go checks are evidence, not a prerequisite for model review by default.
+Failures remain in the report and keep the final exit nonzero. Use
+`--strict-toolchain` to stop before model calls, or `--skip-toolchain` to omit checks.
 Existing `--model`, `--runs`, `--concurrency`, `--window`,
 `--disable-mcp-server`, `--no-auto-update`, and `--json` options apply. Choose
 exactly one source: `--pr`, `--working`, `--staged`, or `--branch`.
 
+The default workload is three reviews each from two distinct models, plus one
+availability probe per model. Explicit `--model` and `--runs` overrides still apply.
+Unavailable models produce partial participation, not automatic replacements.
 Use repeated `--model NAME` options to select reviewers available to your Copilot
 account when a default model is unavailable; Atom does not silently substitute one.
 Repeated `--disable-mcp-server NAME` options exclude named custom MCP servers from
 both availability probes and review calls, without changing saved configuration.
 Disabling built-in MCP servers alone does not exclude custom servers.
 
-Use `--no-auto-update` to disable Copilot CLI update downloads for every
-availability probe and review call in this run. Copilot uses the version bundled
+Copilot CLI update downloads are disabled by default for every availability probe
+and review call; no special flag is needed. The existing `--no-auto-update` spelling
+remains compatible and idempotent. Copilot uses the version bundled
 in the executable Atom launches, rather than a newer previously downloaded one;
 this is not an arbitrary version pin or an offline mode. It does not disable
-custom MCP servers or change saved settings. Without the flag, the existing
-CLI update behavior is unchanged.
+custom MCP servers or change saved settings. This removes an update-related startup
+variable, not every possible cause of a probe timeout.
 
 Normal reviews freeze two optional files from the **launch module root**, in order:
 `.atom\atom\skills\atom\references\go-style.md` and `AGENTS.md`. Local edits apply,
@@ -368,12 +374,17 @@ activity remain: this is not network-free or hermetic. Advisory analyzers receiv
 that helper-Go environment; their own binaries/compiler internals, arbitrary
 descendants and model tools are not independently pinned.
 
-Markdown, prompts and optional `toolchain.selection` in JSON schema 2 disclose
+Markdown, prompts and optional `toolchain.selection` in JSON schema 3 disclose
 requested/observed versions, executable identities and command evidence. Configured
 pins with `--skip-toolchain`, or requests outside a root Go module, are `not_run`,
 never an observed version. Explicit Go flags with `--skip-toolchain` are usage
-errors. Missing/mismatched tools, identity changes and required failures block
-models; failure stdout stays empty even with `--json`.
+errors. An unverifiable selected compiler or an executable identity change during
+checks still blocks models. Failed required checks instead remain review evidence
+and produce a nonzero exit; `--strict-toolchain` restores fail-before-models behavior.
+For eligible older selected compilers, compatible control checks are diagnostic:
+their failed/skipped gates or unavailable setup do not prevent review, while source
+fingerprint and in-use executable integrity checks remain mandatory. Only passing
+controls produce the existing degraded-review label; selected failures stay failed.
 
 Native integration has been exercised locally on Windows. Linux/macOS native
 validation remains pending CI; bounded discovery is not exhaustive SDK-manager

@@ -290,15 +290,16 @@ def run_review(
     go_toolchain_request: GoToolchainRequest | None = None,
     strict_toolchain: bool = False,
     control_go_version: str | None = None,
-    no_auto_update: bool = False,
+    no_auto_update: bool = True,
 ) -> ReviewOutcome:
     """Capture a diff, ask every model about it, and merge what comes back.
 
     The order is fixed and the failures are not symmetric. A diff that cannot
     be captured raises, because there is nothing to review and pretending
-    otherwise would produce a confident empty report. Everything after that
-    point degrades instead: a run that fails is recorded, a reply nobody can
-    parse is recorded, and the review continues with whatever answered (B129).
+    otherwise would produce a confident empty report. Required Go check failures
+    normally remain evidence while models continue; strict mode stops first.
+    Snapshot and executable identity errors still raise. Failed or unparseable
+    model replies are recorded, and review uses whatever answered (B129).
 
     `include_style_rules` exists for measurement, not for callers. Whether
     handing a reviewer seven consequence-phrased rules changes what it reports
@@ -386,50 +387,49 @@ def run_review(
             and _has_proven_selected_build_failure(toolchain)
         ):
             environment = dict(os.environ)
-            control_selection = _resolve_control_toolchain(
-                module_minimum,
-                runner,
-                working_directory,
-                environment=environment,
-                exact_version=control_go_version,
-            )
-            control_runner = _SelectedGoRunner(control_selection, runner, environment)
-            control_results = _run_control_gates(
-                working_directory, control_runner, format_gate,
-            )
-            control_selection = control_runner.finish()
-            final_fingerprint = _fingerprint_review_snapshot(
-                working_directory, format_gate,
-            )
-            if final_fingerprint != source_fingerprint:
-                raise SourceFingerprintError(
-                    "changed Go-file inputs changed between selected and control checks",
+            control_selection = None
+            try:
+                control_selection = _resolve_control_toolchain(
+                    module_minimum,
+                    runner,
+                    working_directory,
+                    environment=environment,
+                    exact_version=control_go_version,
                 )
-            control_failures = tuple(
-                replace(
-                    result,
-                    name=f"control {result.name}",
-                    status=GateStatus.FAILED,
-                    summary=f"Control gate did not pass: {result.summary}",
+            except (ControlToolchainError, GoToolchainSelectionError) as error:
+                control_results = (
+                    GateResult(
+                        "control setup", GateStatus.FAILED,
+                        "Control toolchain setup failed", str(error), True, 0.0,
+                    ),
                 )
-                for result in control_results
-                if result.status is not GateStatus.PASSED
-            )
-            if control_failures:
-                raise ToolchainGateFailed(
-                    (*toolchain.blocking_failures, *control_failures),
-                    selection=toolchain.selection,
+            else:
+                control_runner = _SelectedGoRunner(control_selection, runner, environment)
+                control_results = _run_control_gates(
+                    working_directory, control_runner, format_gate,
                 )
+                # Identity changes during checks are not diagnostic setup failures.
+                control_selection = control_runner.finish()
             toolchain = replace(
                 toolchain,
                 control_gate_results=control_results,
                 control_selection=control_selection,
                 source_fingerprint=source_fingerprint,
-                degraded=True,
+                degraded=all(
+                    result.status is GateStatus.PASSED for result in control_results
+                ),
             )
-        else:
+        elif strict_toolchain:
             raise ToolchainGateFailed(
                 toolchain.blocking_failures, selection=toolchain.selection,
+            )
+
+    if source_fingerprint is not None:
+        # A failed selected command can now continue without running any controls.
+        final_fingerprint = _fingerprint_review_snapshot(working_directory, format_gate)
+        if final_fingerprint != source_fingerprint:
+            raise SourceFingerprintError(
+                "changed Go-file inputs changed during review checks",
             )
 
     prompt = REVIEW_PROMPT.format(

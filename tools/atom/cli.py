@@ -235,10 +235,10 @@ def _add_review_parser(subparsers: argparse._SubParsersAction) -> None:
         help="MCP server to disable for each call; repeat for several.",
     )
     review_parser.add_argument(
-        "--no-auto-update", action="store_true",
+        "--no-auto-update", action="store_true", default=True,
         help=(
             "Disable Copilot CLI auto-updates for probes and review calls; "
-            "use its bundled version."
+            "use its bundled version (already the default)."
         ),
     )
     review_parser.add_argument(
@@ -256,7 +256,10 @@ def _add_review_parser(subparsers: argparse._SubParsersAction) -> None:
     review_parser.add_argument(
         "--strict-toolchain",
         action="store_true",
-        help="Block review when any required selected-toolchain gate fails.",
+        help=(
+            "Block model calls on required Go check failure "
+            "(default: continue and exit nonzero)."
+        ),
     )
     review_parser.add_argument(
         "--control-go-version", metavar="1.X.Y",
@@ -790,6 +793,12 @@ def _run_review_command(arguments: argparse.Namespace) -> int:
             "control checks passed; exit remains non-zero.",
             file=sys.stderr,
         )
+    elif outcome.toolchain.blocking_failures:
+        print(
+            "atom review: required Go checks failed; model review continued; "
+            "exit remains non-zero.",
+            file=sys.stderr,
+        )
 
     problems = render_review_problems(outcome)
     if problems:
@@ -810,7 +819,10 @@ def _run_review_command(arguments: argparse.Namespace) -> int:
     # forever while nobody read the banner.
     return (
         EXIT_CHECK_FAILED
-        if outcome.is_partial or outcome.toolchain.degraded else EXIT_PASSED
+        if (
+            outcome.is_partial or outcome.toolchain.degraded
+            or outcome.toolchain.blocking_failures
+        ) else EXIT_PASSED
     )
 
 

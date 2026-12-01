@@ -36,25 +36,28 @@ PROMPT = "Review this diff."
 ])
 @pytest.mark.parametrize("fixed", [False, True])
 def test_no_auto_update_preserves_other_command_arguments(builder, arguments, fixed):
-    baseline = builder(*arguments, fixed_evidence=fixed)
+    baseline = builder(*arguments, fixed_evidence=fixed, no_auto_update=False)
 
-    assert builder(*arguments, fixed_evidence=fixed, no_auto_update=False) == baseline
+    assert "--no-auto-update" not in baseline
+    assert builder(*arguments, fixed_evidence=fixed) == (*baseline, "--no-auto-update")
     assert builder(*arguments, fixed_evidence=fixed, no_auto_update=True) == (
         *baseline, "--no-auto-update",
     )
 
 
-def test_no_auto_update_preserves_probe_and_review_deadlines():
+@pytest.mark.parametrize("no_auto_update", [False, True])
+def test_no_auto_update_preserves_probe_and_review_deadlines(no_auto_update):
     model = "fixture-model"
-    probe = probe_command(model, no_auto_update=True)
-    review = review_command(model, PROMPT, no_auto_update=True)
+    probe = probe_command(model, no_auto_update=no_auto_update)
+    review = review_command(model, PROMPT, no_auto_update=no_auto_update)
     runner = FakeRunner({
         probe: command_result(probe, WORKDIR),
         review: command_result(review, WORKDIR, stdout=cli_review_response("[]")),
     })
 
     report = invoke_models(
-        [model], PROMPT, runner, WORKDIR, runs=2, concurrency=1, no_auto_update=True,
+        [model], PROMPT, runner, WORKDIR, runs=2, concurrency=1,
+        no_auto_update=no_auto_update,
     )
 
     assert runner.calls == [
@@ -299,6 +302,7 @@ class TestProbeExclusions:
         assert command == (
             "copilot", "-p", "ping", "--silent", "--model", "fixture-model",
             "--no-custom-instructions", "--disable-builtin-mcps",
+            "--no-auto-update",
         )
 
     def test_probe_command_preserves_exclusions_and_caller_input(self):
@@ -312,6 +316,7 @@ class TestProbeExclusions:
             "--disable-mcp-server", "first-mcp",
             "--disable-mcp-server", "second-mcp",
             "--disable-mcp-server", "first-mcp",
+            "--no-auto-update",
         )
         assert servers == ["first-mcp", "second-mcp", "first-mcp"]
 

@@ -93,14 +93,19 @@ Build, vet, test and race checks instead examine the working module, not an
 isolated staged index or committed branch tree. Passed race tests cover exercised
 paths only. Absent optional analyzers and missing-module tooling exclude nothing.
 
-Required-gate failures normally block reviewer calls. One existing exception can
-apply when a verified selected Go is older than the root module minimum, including
-a launch `review_go_version` pin, and `--strict-toolchain` is not set. After a
-proven selected build failure, compatible control gates must pass and the checked
-input fingerprint must remain unchanged before reviewers can run with degraded
-evidence. Not every pin or build failure qualifies. Disclose this policy before
-approval; it is runtime continuation, not permission for an agent to retry or
-change versions.
+Required Go failures do not block reviewer calls by default; preserve failed/skipped
+evidence, produce the full report and exit nonzero. `--strict-toolchain` explicitly
+restores fail-before-models behavior. An eligible verified older selected Go,
+including a launch `review_go_version` pin, can also run diagnostic compatible
+controls after a proven build failure. Failed/skipped controls and unavailable
+setup do not block review; source fingerprints and in-use executable identities
+must remain valid. Only passing controls produce the existing degraded label.
+Disclose this policy before approval; it is not permission to retry or change versions.
+
+Defaults are three reviews each from two distinct models, with separate availability
+probes; explicit model/count overrides still apply. Child CLI updates are suppressed
+by default, without requiring `--no-auto-update`. Unavailable models remain explicit
+partial participation; defaults do not guarantee six successful responses.
 
 Surface actual failures and preserve any degraded report and warning. A degraded
 review exits nonzero; passing control checks do not make the selected Go checks

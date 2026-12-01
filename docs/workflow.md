@@ -279,14 +279,17 @@ The CLI emits Markdown or `--json` to stdout; the skill proposes a small approve
 `specs/reviews/<slug>/` bundle containing review, findings and decisions rather
 than creating lifecycle state. Audit-file refusal is surfaced, not silently waived.
 
-Required-gate failures normally block reviewer calls. Without `--strict-toolchain`,
-a verified selected Go older than the root module minimum can qualify for
-degraded continuation after a proven selected build failure, including when a
-launch configuration supplies the pin. Compatible control gates must pass and
-the checked input fingerprint must remain unchanged; not every pin or failure
-qualifies. Preserve the failure and control evidence: a degraded review exits
-nonzero, not clean or gate-passed. This runtime policy is not permission for an
-agent to retry or change toolchains. Without root `go.mod`, tooling is explicitly
+Required Go failures normally remain evidence while reviewer calls continue;
+the full report still exits nonzero. `--strict-toolchain` restores fail-before-models
+behavior. An eligible verified older selected Go, including a launch configuration
+pin, may run diagnostic compatible controls after a proven build failure. Failed
+or skipped controls and unavailable setup do not block models, while source and
+in-use executable integrity checks remain mandatory. Only passing controls produce
+the existing degraded label; selected failures stay failed. This policy is not
+permission to retry or change toolchains. Defaults are three reviews each from two
+distinct models plus availability probes, with CLI updates disabled on every child
+call; no special flag is needed. Explicit model/count overrides still apply.
+Without root `go.mod`, tooling is explicitly
 skipped; a completed report is not a verified application.
 Formatting checks selected changed snapshots, but module-wide build/vet/test/race
 check the working tree. Unavailable or silent reviewers are not clean results.
