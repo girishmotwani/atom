@@ -95,3 +95,6 @@ jobs:
       # discipline reference an agent was told to read.
       - name: Check relative markdown links
         run: python tools/check_links.py
+
+      - name: Validate the public website
+        run: python tools/check_site.py

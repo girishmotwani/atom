@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Try Atom with a disposable Go expense-summary POC. Follow the Ubuntu/Linux Bash setup, approve the brief, and inspect totals and input failures.">
+  <title>Try Atom - A practical Go expense-summary quickstart</title>
+  <link rel="canonical" href="https://girishmotwani.github.io/atom/quickstart/">
+  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="icon" type="image/svg+xml" href="../assets/mark.svg">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://girishmotwani.github.io/atom/quickstart/">
+  <meta property="og:title" content="Try Atom - Build a Go expense summary">
+  <meta property="og:description" content="One small proof, real output. Try Atom's standalone Go quickstart on Ubuntu/Linux Bash, including WSL.">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header shell">
+    <a class="brand" href="../" aria-label="Atom home">Atom<span class="brand-dot" aria-hidden="true">.</span></a>
+    <nav aria-label="Main navigation"><a href="../">Overview</a><a href="https://github.com/girishmotwani/atom">GitHub <span aria-hidden="true">&#8599;</span></a></nav>
+  </header>
+  <main id="main" class="guide shell" tabindex="-1">
+    <header class="guide-intro">
+      <a class="back-link" href="../">&#8592; Back to Atom</a>
+      <p class="eyebrow">A small experiment. Real output.</p>
+      <h1>Try Atom:<br><span class="accent">build a Go expense summary.</span></h1>
+      <p class="lede">Ask Atom to write and run a small Go program that totals expenses by category.</p>
+      <p>You'll try one proof of concept (POC): a throwaway program to test an idea, not a production application. You don't need to onboard a repository or start a project.</p>
+    </header>
+    <aside class="callout" aria-labelledby="before-title">
+      <h2 id="before-title">Before you start</h2>
+      <p>Use <strong>Ubuntu/Linux Bash</strong>, including Ubuntu on WSL, with Git, Go, Python with <code>venv</code>, and an authenticated GitHub Copilot CLI already available. For prerequisites and other platforms, see <a href="https://github.com/girishmotwani/atom#getting-started">Getting started</a>.</p>
+      <p>This is the existing <a href="https://github.com/girishmotwani/atom/blob/main/docs/quickstart.md">standalone Go quickstart</a>, not a new clean-machine or cross-platform setup guarantee. Its <a href="https://github.com/girishmotwani/atom/blob/main/specs/atom-v1-improvements/phase-09-onboarding-example/uninterrupted-quickstart-report.md">validation notes and limitations</a> describe the observed experienced-user flow.</p>
+    </aside>
+    <nav class="guide-contents" aria-label="On this page">
+      <a href="#install">1. Install</a><a href="#request">2. Ask</a><a href="#approve">3. Approve</a><a href="#result">4. Check</a>
+    </nav>
+    <section class="guide-step" aria-labelledby="install">
+      <p class="eyebrow">Step 01</p>
+      <h2 id="install">Install Atom and open Copilot</h2>
+      <p>The block below installs the Atom command tools and plugin in a separate <code>~/atom-quickstart</code> directory, then opens Copilot in an empty workspace. Choose an unused directory; setup will not overwrite an existing one. Paste the whole block, including the parentheses, to keep your shell settings unchanged when it finishes.</p>
+      <p class="code-label">Ubuntu/Linux Bash</p>
+      <pre tabindex="0" aria-label="Install isolated Atom command tools and plugin"><code>(
+  set -e
+  trial="$HOME/atom-quickstart"
+  for destination in "$trial" "$trial/workspace" "$trial/profile" "$trial/tmp" "$trial/venv"; do
+    if [ -e "$destination" ] || [ -L "$destination" ]; then
+      printf 'Destination already exists; stop: %s\n' "$destination" &gt;&amp;2
+      exit 1
+    fi
+  done
+  if ! copilot_bin="$(type -P copilot)"; then
+    printf 'Copilot executable not found on PATH; stop.\n' &gt;&amp;2
+    exit 1
+  fi
+  if ! copilot_bin="$(readlink -f "$copilot_bin")" || ! test -x "$copilot_bin"; then
+    printf 'Cannot resolve an executable Copilot; stop.\n' &gt;&amp;2
+    exit 1
+  fi
+  "$copilot_bin" --no-auto-update --version
+  go version
+  python3 --version
+  git --version
+  umask 077
+  mkdir "$trial"
+  mkdir "$trial/workspace" "$trial/profile" "$trial/tmp"
+  export TMPDIR="$trial/tmp"
+  python3 -m venv "$trial/venv"
+  "$trial/venv/bin/python" -m pip install --no-cache-dir "git+https://github.com/girishmotwani/atom.git@5bb33cbe2c835382b5ccda840c5268321b24ac0b#subdirectory=tools"
+  export PATH="$trial/venv/bin:$PATH"
+  export COPILOT_HOME="$trial/profile"
+  export COPILOT_AUTO_UPDATE=false
+  cd "$trial/workspace"
+  "$copilot_bin" --no-auto-update plugin marketplace add girishmotwani/atom
+  "$copilot_bin" --no-auto-update plugin install atom@atom
+  atom --help
+  atom-write-artifact --help
+  "$copilot_bin" --no-auto-update
+)</code></pre>
+      <p>Both Atom help commands must succeed. If setup fails or asks for unexpected permissions, stop and resolve the displayed error rather than retrying with sudo or changing your existing tools.</p>
+    </section>
+    <section class="guide-step" aria-labelledby="request">
+      <p class="eyebrow">Step 02</p>
+      <h2 id="request">Ask for the POC</h2>
+      <p>Send this request in the Copilot session:</p>
+      <p class="code-label">Prompt for Copilot</p>
+      <pre tabindex="0" aria-label="Expense-summary POC request"><code>/atom:poc Create a standalone, disposable Go POC that reads this UTF-8 expense
+CSV and prints totals by category. Prepare a brief and wait for my approval
+before coding.
+
+category,amount
+food,12.50
+travel,5.00
+food,7.50
+travel,-1.25
+
+Expected totals: food 20.00 and travel 3.75, including the negative refund.
+Also test the final amount replaced with oops, and a missing file. Each must
+fail with a visible error, a nonzero process exit, and no success totals.
+Capture stdout, stderr and exits, including atom poc run vet/build/run evidence
+and direct executable checks.
+
+Keep the POC under poc/expense-summary and its brief, report, findings and
+decisions under specs/expense-summary. Use the existing tools. No project
+onboarding, full pipeline, extra agents, installations, reviews, commits or
+publication. After execution, stop for my approval of the report.</code></pre>
+      <p>Atom may ask a clarifying question before preparing the brief. You don't need <code>/atom:init</code> or a root Go module for this example.</p>
+    </section>
+    <section class="guide-step" aria-labelledby="approve">
+      <p class="eyebrow">Step 03</p>
+      <h2 id="approve">Approve the brief and continue</h2>
+      <p>Read <code>specs/expense-summary/poc-brief.md</code>. Check that it includes the CSV, expected totals and both failure cases above. Request corrections if needed. If it matches, explicitly approve the brief before execution. If execution starts after approval, let it proceed; you don't need to send another message.</p>
+      <div class="callout"><p><strong>Only if the brief is already approved, execution has not started, and Copilot has stopped awaiting your next instruction</strong>, send this once in the same session. Do not send it while Copilot is thinking or running tools, or while a permission question, writer refusal, error or scope-change request remains unresolved:</p></div>
+      <pre tabindex="0" aria-label="Conditional continuation after brief approval"><code>Proceed with specs/expense-summary/poc-brief.md as approved. Scaffold, write and execute the disposable POC, capture all required evidence, and write the report. Stop at the report approval gate.</code></pre>
+      <p>Approve only tool commands and paths you understand, including the full displayed <code>atom poc new expense-summary</code> and <code>atom poc run expense-summary</code> commands. Allow <code>atom-write-artifact</code> only for the intended artifact paths, not broad access. You don't need blanket or persistent permissions. Tool prompts are separate from approving the brief or report.</p>
+      <p>When Atom stops, read <code>specs/expense-summary/poc-report.md</code>. Accept or reject it explicitly, then end the task; accepting a POC does not start the full pipeline.</p>
+    </section>
+    <section class="guide-step" aria-labelledby="result">
+      <p class="eyebrow">Step 04</p>
+      <h2 id="result">Check the result</h2>
+      <p>The report should show successful vet/build/run checks and this output with exit 0 and no stderr:</p>
+      <pre tabindex="0" aria-label="Expected successful totals"><code>food 20.00
+travel 3.75</code></pre>
+      <p>Inspect the generated source and fixtures in <code>~/atom-quickstart/workspace/poc/expense-summary</code>. To try the command yourself, exit Copilot, open that directory in your terminal, and run these commands individually. After each, run <code>printf 'exit=%s\n' "$?"</code> to check its exit status:</p>
+      <pre tabindex="0" aria-label="Direct Go build and executable checks"><code>go build -o expense-summary .
+./expense-summary expenses.csv
+./expense-summary invalid.csv
+./expense-summary missing.csv</code></pre>
+      <p>The valid CSV should print the totals above. The last two commands should <strong>exit 1 without printing totals</strong>. Expect errors like:</p>
+      <pre tabindex="0" aria-label="Expected invalid-input and missing-file errors"><code>reading invalid.csv row 5: invalid amount "oops"
+reading missing.csv: open missing.csv: no such file or directory</code></pre>
+      <p>Error wording can vary, but incorrect totals or missing failure evidence mean the POC is not complete. Your files remain available after you close the terminal.</p>
+    </section>
+    <aside class="callout"><h2>One experiment is a useful first step.</h2><p>For a larger project, explore the <a href="https://github.com/girishmotwani/atom/blob/main/docs/workflow.md">full workflow</a>. Accepting this trial's report does not authorize that next step.</p></aside>
+  </main>
+  <footer class="site-footer shell">
+    <p><strong>Atom.</strong> Prove. Describe. Build.</p>
+    <nav aria-label="More about Atom"><a href="../">Overview</a><a href="https://github.com/girishmotwani/atom/blob/main/docs/quickstart.md">Guide source</a><a href="https://github.com/girishmotwani/atom">Source on GitHub</a></nav>
+  </footer>
+</body>
+</html>

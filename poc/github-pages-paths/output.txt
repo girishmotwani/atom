@@ -1,0 +1,18 @@
+Question: Can a disposable landing page and quickstart, served beneath /atom/, load every declared local link and asset using project-site-safe URLs?
+Run: 2026-12-03T11:58:23.004512+00:00
+Environment: Python 3.13.14, Windows
+GET /atom/ -> 200 /atom/
+GET /atom/assets/site.css -> 200 /atom/assets/site.css
+GET /atom/assets/mark.svg -> 200 /atom/assets/mark.svg
+GET /atom/quickstart/ -> 200 /atom/quickstart/
+GET /atom/ -> 200 /atom/
+GET /atom/quickstart/ -> 200 /atom/quickstart/
+GET /atom/assets/site.css -> 200 /atom/assets/site.css
+GET /atom/assets/mark.svg -> 200 /atom/assets/mark.svg
+GET /atom/ -> 200 /atom/
+GET /atom/ -> 200 /atom/
+GET /atom/quickstart -> 200 /atom/quickstart/
+PASS: 8 declared local references and direct quickstart navigation; 11 successful HTTP requests
+Cleanup: owned loopback server stopped and socket closed
+Cleanup: temporary fixtures removed
+Verdict: Confirmed (local project-prefix URL resolution only)
