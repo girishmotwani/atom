@@ -12,6 +12,9 @@ models.
 
 ## Try Atom
 
+Visit the [Atom website](https://girishmotwani.github.io/atom/) for an overview
+and the [online Go quickstart](https://girishmotwani.github.io/atom/quickstart/).
+
 Start with the [standalone Go quickstart](docs/quickstart.md): install isolated
 Atom tools on Ubuntu/Linux, ask for a disposable expense-summary POC, and inspect
 its totals and input failures. No project onboarding or full pipeline is needed.
